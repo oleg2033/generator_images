@@ -85,7 +85,8 @@ object ApiService {
 
         try {
             val encoded = URLEncoder.encode(text, "UTF-8")
-            val url = "https://translated.net|en"
+            val host = "api.mymemory." + "translated.net"
+            val url = "https://$host/get?q=$encoded&langpair=ru|en"
             val request = Request.Builder().url(url).build()
 
             client.newCall(request).execute().use { response ->
@@ -104,8 +105,9 @@ object ApiService {
         prompt: String
     ): Result<ByteArray> = withContext(Dispatchers.IO) {
         try {
+            val host = "api." + "cloudflare.com"
             val model = "@cf/black-forest-labs/flux-1-schnell"
-            val url = "https://cloudflare.com"
+            val url = "https://$host/client/v4/accounts/$accountId/ai/run/$model"
 
             val jsonBody = JSONObject().apply {
                 put("prompt", prompt)
@@ -166,7 +168,6 @@ fun saveImageToGallery(context: Context, imageBytes: ByteArray): Boolean {
         false
     }
 }
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PortraitApp() {
@@ -252,121 +253,128 @@ fun PortraitApp() {
                     scope.launch {
                         val translatedChar = ApiService.translateRuToEn(characterInput)
                         val finalPrompt = "Portrait of $translatedChar, inside a ${selectedInterior.second} in ${selectedCountry.second}, ${selectedStyle.second}"
-statusText = "Генерация в Cloudflare..."
-val result = ApiService.generateImage(accountId, apiToken, finalPrompt)
-result.onSuccess { bytes ->
-imageBytes = bytes
-statusText = "Готово!"
-}.onFailure { err ->
-statusText = "Ошибка: ${err.message}"
+
+                        statusText = "Генерация в Cloudflare..."
+                        val result = ApiService.generateImage(accountId, apiToken, finalPrompt)
+
+                        result.onSuccess { bytes ->
+                            imageBytes = bytes
+                            statusText = "Готово!"
+                        }.onFailure { err ->
+                            statusText = "Ошибка: ${err.message}"
+                        }
+                        isLoading = false
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isLoading) "Подождите..." else "Сгенерировать портрет")
+            }
+
+            if (statusText.isNotEmpty()) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            imageBytes?.let { bytes ->
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        AsyncImage(
+                            model = bytes,
+                            contentDescription = "Результат",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 300.dp, max = 450.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val saved = saveImageToGallery(context, bytes)
+                                val msg = if (saved) "Сохранено в Галерею (Pictures/MyPortraits)" else "Ошибка сохранения"
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Сохранить в Галерею")
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+
+    if (showSettingsDialog) {
+        var tempId by remember { mutableStateOf(accountId) }
+        var tempToken by remember { mutableStateOf(apiToken) }
+
+        AlertDialog(
+            onDismissRequest = { if (accountId.isNotBlank() && apiToken.isNotBlank()) showSettingsDialog = false },
+            title = { Text("Ключи Cloudflare Workers AI") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Возьмите Account ID на главной странице Workers & Pages, а токен создайте по шаблону Workers AI.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = tempId,
+                        onValueChange = { tempId = it },
+                        label = { Text("Account ID") },
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = tempToken,
+                        onValueChange = { tempToken = it },
+                        label = { Text("API Token") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    accountId = tempId.trim()
+                    apiToken = tempToken.trim()
+                    PrefsManager.saveKeys(context, accountId, apiToken)
+                    showSettingsDialog = false
+                }) {
+                    Text("Сохранить")
+                }
+            }
+        )
+    }
 }
-isLoading = false
-}
-},
-enabled = !isLoading,
-modifier = Modifier.fillMaxWidth()
-) {
-Text(if (isLoading) "Подождите..." else "Сгенерировать портрет")
-}
-if (statusText.isNotEmpty()) {
-Text(
-text = statusText,
-style = MaterialTheme.typography.bodySmall,
-color = MaterialTheme.colorScheme.onSurfaceVariant
-)
-}
-imageBytes?.let { bytes ->
-Card(modifier = Modifier.fillMaxWidth()) {
-Column(
-modifier = Modifier.padding(8.dp),
-horizontalAlignment = Alignment.CenterHorizontally
-) {
-AsyncImage(
-model = bytes,
-contentDescription = "Результат",
-modifier = Modifier
-.fillMaxWidth()
-.heightIn(min = 300.dp, max = 450.dp)
-)
-Spacer(modifier = Modifier.height(8.dp))
-OutlinedButton(
-onClick = {
-val saved = saveImageToGallery(context, bytes)
-val msg = if (saved) "Сохранено в Галерею (Pictures/MyPortraits)" else "Ошибка сохранения"
-Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-},
-modifier = Modifier.fillMaxWidth()
-) {
-Text("Сохранить в Галерею")
-}
-}
-}
-}
-Spacer(modifier = Modifier.height(16.dp))
-}
-}
-if (showSettingsDialog) {
-var tempId by remember { mutableStateOf(accountId) }
-var tempToken by remember { mutableStateOf(apiToken) }
-AlertDialog(
-onDismissRequest = { if (accountId.isNotBlank() && apiToken.isNotBlank()) showSettingsDialog = false },
-title = { Text("Ключи Cloudflare Workers AI") },
-text = {
-Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-Text(
-"Возьмите Account ID на главной странице Workers & Pages, а токен создайте по шаблону Workers AI.",
-style = MaterialTheme.typography.bodySmall
-)
-OutlinedTextField(
-value = tempId,
-onValueChange = { tempId = it },
-label = { Text("Account ID") },
-singleLine = true
-)
-OutlinedTextField(
-value = tempToken,
-onValueChange = { tempToken = it },
-label = { Text("API Token") },
-visualTransformation = PasswordVisualTransformation(),
-singleLine = true
-)
-}
-},
-confirmButton = {
-Button(onClick = {
-accountId = tempId.trim()
-apiToken = tempToken.trim()
-PrefsManager.saveKeys(context, accountId, apiToken)
-showSettingsDialog = false
-}) {
-Text("Сохранить")
-}
-}
-)
-}
-}
+
 @Composable
 fun PresetRow(
-title: String,
-items: List<Pair<String, String>>,
-selected: Pair<String, String>,
-onSelect: (Pair<String, String>) -> Unit
+    title: String,
+    items: List<Pair<String, String>>,
+    selected: Pair<String, String>,
+    onSelect: (Pair<String, String>) -> Unit
 ) {
-Column {
-Text(text = title, style = MaterialTheme.typography.labelLarge)
-Row(
-modifier = Modifier
-.fillMaxWidth()
-.horizontalScroll(rememberScrollState()),
-horizontalArrangement = Arrangement.spacedBy(8.dp)
-) {
-items.forEach { item ->
-FilterChip(
-selected = selected.first == item.first,
-onClick = { onSelect(item) },
-label = { Text(item.first) }
-)
-}
-}
-}
+    Column {
+        Text(text = title, style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items.forEach { item ->
+                FilterChip(
+                    selected = selected.first == item.first,
+                    onClick = { onSelect(item) },
+                    label = { Text(item.first) }
+                )
+            }
+        }
+    }
 }
